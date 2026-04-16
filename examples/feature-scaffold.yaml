@@ -1,0 +1,110 @@
+name: "feature-scaffold"
+
+# Scaffold a new feature end-to-end:
+#   plan            -> write the plan in plan mode (read-only)
+#   backend │ frontend -> implement in parallel
+#   test            -> write and run tests against both
+#   integrate       -> reconcile the two surfaces, fix drift
+#
+# Usage:
+#   bun run src/cli.ts run examples/feature-scaffold.yaml -i "Add a /health endpoint and a status widget that polls it"
+
+defaults:
+  model: "claude-sonnet-4-6"
+  permissionMode: "acceptEdits"
+  maxTurns: 25
+  maxBudgetUsd: 3.00
+  tools: ["Read", "Edit", "Write", "Bash", "Glob", "Grep"]
+
+memory:
+  enabled: true
+  extraction: llm
+
+stages:
+  - name: plan
+    prompt: |
+      Create an implementation plan for the following feature request:
+
+      {{input}}
+
+      Produce:
+      1. A one-paragraph summary
+      2. Backend changes — files to add/modify and why
+      3. Frontend changes — files to add/modify and why
+      4. Contract between them — types, endpoints, events
+      5. Test plan — what to cover
+      6. Risks and open questions
+
+      Keep it concrete. Reference real files that exist in this repo.
+    permissionMode: "plan"
+    tools: ["Read", "Glob", "Grep"]
+    maxTurns: 15
+    maxBudgetUsd: 1.50
+    artifact: plan
+
+  - name: backend
+    dependsOn: [plan]
+    prompt: |
+      Implement the BACKEND portion of this plan only:
+
+      {{artifacts.plan}}
+
+      Rules:
+      - Follow existing patterns in the codebase
+      - Keep the diff focused; no drive-by refactors
+      - Honour the contract section of the plan exactly
+
+      At the end, summarise which files you touched and what the public
+      surface is (endpoints, types, events).
+    maxTurns: 35
+    maxBudgetUsd: 5.00
+    artifact: backend
+
+  - name: frontend
+    dependsOn: [plan]
+    prompt: |
+      Implement the FRONTEND portion of this plan only:
+
+      {{artifacts.plan}}
+
+      Rules:
+      - Follow existing patterns in the codebase
+      - Keep the diff focused; no drive-by refactors
+      - Honour the contract section of the plan exactly
+
+      At the end, summarise which components you touched and which
+      backend surfaces they consume.
+    maxTurns: 35
+    maxBudgetUsd: 5.00
+    artifact: frontend
+
+  - name: test
+    dependsOn: [backend, frontend]
+    prompt: |
+      Write and run tests covering the changes from both sides.
+
+      Backend changes:
+      {{artifacts.backend}}
+
+      Frontend changes:
+      {{artifacts.frontend}}
+
+      Cover the contract between them (round-trip the happy path at
+      minimum). If the test runner reports failures, fix them.
+    maxTurns: 25
+    maxBudgetUsd: 3.00
+    artifact: tests
+
+  - name: integrate
+    dependsOn: [test]
+    prompt: |
+      Verify the two sides actually fit together. Look for:
+      - Type or shape mismatches between backend responses and frontend
+        consumption
+      - Missing loading / error states on the frontend
+      - Missing input validation on the backend
+      - Dead code introduced during implementation
+
+      Fix anything you find. Keep the change minimal.
+    maxTurns: 20
+    maxBudgetUsd: 2.50

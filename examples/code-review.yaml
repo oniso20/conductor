@@ -1,0 +1,106 @@
+name: "code-review"
+
+# A three-stage review pipeline:
+#   explore  -> map the codebase
+#   analyse  -> identify issues across dimensions (parallel)
+#   write    -> produce a single consolidated review
+#
+# Usage:
+#   bun run src/cli.ts run examples/code-review.yaml -i "review the diff on the current branch"
+
+defaults:
+  model: "claude-sonnet-4-6"
+  permissionMode: "plan"
+  maxTurns: 15
+  maxBudgetUsd: 1.50
+  tools: ["Read", "Glob", "Grep", "Bash"]
+
+memory:
+  enabled: true
+  extraction: llm
+
+stages:
+  - name: explore
+    prompt: |
+      You are reviewing the following change:
+
+      {{input}}
+
+      Explore the codebase and produce a short map of:
+      - Which files changed or are relevant
+      - The modules they live in and what those modules do
+      - External surfaces affected (APIs, CLIs, public types)
+
+      Keep it to bullet points. No opinions yet.
+    maxTurns: 10
+    artifact: map
+
+  - name: analyse-correctness
+    dependsOn: [explore]
+    prompt: |
+      Given this map of the change:
+
+      {{artifacts.map}}
+
+      Analyse correctness ONLY: logic bugs, edge cases, error handling,
+      race conditions, type safety. No style, no performance, no security.
+
+      Output a numbered list of concrete findings with file:line references
+      where possible.
+    maxTurns: 15
+    artifact: correctness
+
+  - name: analyse-security
+    dependsOn: [explore]
+    prompt: |
+      Given this map of the change:
+
+      {{artifacts.map}}
+
+      Analyse security ONLY: input validation, authz, secrets, SSRF,
+      injection, unsafe deserialisation, missing rate limits. No style,
+      no correctness nits, no performance.
+
+      Output a numbered list of concrete findings with file:line references.
+    maxTurns: 15
+    artifact: security
+
+  - name: analyse-quality
+    dependsOn: [explore]
+    prompt: |
+      Given this map of the change:
+
+      {{artifacts.map}}
+
+      Analyse code quality ONLY: readability, naming, duplication, test
+      coverage of the diff, API ergonomics. No security, no correctness.
+
+      Output a numbered list of concrete findings.
+    maxTurns: 15
+    artifact: quality
+
+  - name: write-review
+    dependsOn: [analyse-correctness, analyse-security, analyse-quality]
+    prompt: |
+      Consolidate the three analyses into a single code review.
+
+      Correctness:
+      {{artifacts.correctness}}
+
+      Security:
+      {{artifacts.security}}
+
+      Quality:
+      {{artifacts.quality}}
+
+      Structure:
+      1. Summary — 2 sentences
+      2. Blockers — must-fix before merge
+      3. Recommended — should-fix soon
+      4. Nits — optional
+
+      Be specific. Every bullet should reference a file path.
+    model: "claude-opus-4-6"
+    maxTurns: 10
+    maxBudgetUsd: 2.00
+    artifact: review

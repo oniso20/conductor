@@ -1,0 +1,41 @@
+name: "parallel-tasks"
+
+defaults:
+  model: "claude-sonnet-4-6"
+  permissionMode: "acceptEdits"
+  maxTurns: 10
+  maxBudgetUsd: 1.00
+  tools: ["Read", "Edit", "Bash", "Glob", "Grep"]
+
+stages:
+  # These three run in parallel (no dependencies)
+  - name: fix-types
+    prompt: |
+      Find and fix all TypeScript type errors in the codebase.
+      Run `bun run typecheck` and fix any errors.
+    maxTurns: 20
+    artifact: typeFixOutput
+
+  - name: fix-lint
+    prompt: |
+      Run the linter and fix all warnings and errors.
+    maxTurns: 15
+    artifact: lintFixOutput
+
+  - name: update-tests
+    prompt: |
+      Run the test suite and fix any failing tests.
+    maxTurns: 20
+    artifact: testFixOutput
+
+  # This runs after all three are done
+  - name: summary
+    dependsOn: [fix-types, fix-lint, update-tests]
+    prompt: |
+      Summarize what was fixed:
+
+      Type fixes: {{artifacts.typeFixOutput}}
+      Lint fixes: {{artifacts.lintFixOutput}}
+      Test fixes: {{artifacts.testFixOutput}}
+    permissionMode: "plan"
+    tools: ["Read", "Glob", "Grep"]

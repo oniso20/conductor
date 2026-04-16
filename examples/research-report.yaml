@@ -1,0 +1,117 @@
+name: "research-report"
+
+# Produce a grounded research report:
+#   fetch-sources  -> gather primary sources (parallel per angle)
+#   summarise      -> per-source notes (parallel)
+#   cross-check    -> reconcile contradictions, flag unknowns
+#   draft          -> final report with citations
+#
+# Usage:
+#   bun run src/cli.ts run examples/research-report.yaml -i "Compare single-tenant vs multi-tenant SaaS architectures for a B2B analytics product"
+
+defaults:
+  model: "claude-sonnet-4-6"
+  permissionMode: "default"
+  maxTurns: 12
+  maxBudgetUsd: 1.50
+  tools: ["Read", "Write", "Glob", "Grep", "WebFetch", "WebSearch"]
+
+memory:
+  enabled: true
+  extraction: llm
+
+stages:
+  - name: scope
+    prompt: |
+      Research brief:
+
+      {{input}}
+
+      Before fetching anything, break the brief into 3 specific sub-questions
+      that together answer the brief. Output them as a numbered list with a
+      one-line rationale each.
+
+      Do NOT attempt to answer them yet.
+    permissionMode: "plan"
+    tools: ["Read"]
+    maxTurns: 5
+    artifact: subQuestions
+
+  - name: fetch-a
+    dependsOn: [scope]
+    prompt: |
+      Gather sources for SUB-QUESTION 1 from the list below. Use WebSearch
+      to find 2-4 high-quality primary sources, then WebFetch each to
+      capture the relevant passages.
+
+      {{artifacts.subQuestions}}
+
+      Output: for each source, URL + 3-6 quoted excerpts + your read on
+      credibility (primary doc, blog, vendor marketing, etc.).
+    maxTurns: 10
+    artifact: sourcesA
+
+  - name: fetch-b
+    dependsOn: [scope]
+    prompt: |
+      Same as fetch-a but for SUB-QUESTION 2.
+
+      {{artifacts.subQuestions}}
+    maxTurns: 10
+    artifact: sourcesB
+
+  - name: fetch-c
+    dependsOn: [scope]
+    prompt: |
+      Same as fetch-a but for SUB-QUESTION 3.
+
+      {{artifacts.subQuestions}}
+    maxTurns: 10
+    artifact: sourcesC
+
+  - name: cross-check
+    dependsOn: [fetch-a, fetch-b, fetch-c]
+    prompt: |
+      Reconcile the three source bundles:
+
+      Sources A: {{artifacts.sourcesA}}
+      Sources B: {{artifacts.sourcesB}}
+      Sources C: {{artifacts.sourcesC}}
+
+      Produce:
+      1. Points of agreement across sources
+      2. Contradictions — who says what, whose framing is stronger
+      3. Open questions not answered by any source
+      4. Flagged weak sources (vendor marketing dressed as neutral, etc.)
+
+      Do NOT draft the final report yet.
+    model: "claude-opus-4-6"
+    permissionMode: "plan"
+    tools: ["Read"]
+    maxTurns: 10
+    maxBudgetUsd: 2.50
+    artifact: synthesis
+
+  - name: draft
+    dependsOn: [cross-check]
+    prompt: |
+      Write the final research report for the brief:
+
+      {{input}}
+
+      Grounded in:
+      {{artifacts.synthesis}}
+
+      Structure:
+      1. Summary — 3-5 sentences
+      2. Findings — one section per sub-question
+      3. Contradictions and open questions
+      4. Recommendations
+      5. Citations — every claim traces back to a source URL
+
+      Tone: analytical, not promotional. Prefer "the sources suggest"
+      over "it is". Flag where sources disagreed.
+    model: "claude-opus-4-6"
+    maxTurns: 15
+    maxBudgetUsd: 3.00
+    artifact: report

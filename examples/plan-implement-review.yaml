@@ -1,0 +1,71 @@
+name: "plan-implement-review"
+
+defaults:
+  model: "claude-sonnet-4-6"
+  permissionMode: "acceptEdits"
+  maxTurns: 15
+  maxBudgetUsd: 2.00
+  tools: ["Read", "Edit", "Bash", "Glob", "Grep"]
+
+stages:
+  - name: plan
+    prompt: |
+      Analyze the codebase and create a detailed implementation plan for:
+      {{input}}
+
+      Output a structured plan with numbered steps, files to modify, and key decisions.
+    permissionMode: "plan"
+    tools: ["Read", "Glob", "Grep"]
+    maxTurns: 10
+    maxBudgetUsd: 1.00
+    artifact: planOutput
+
+  - name: implement
+    dependsOn: [plan]
+    prompt: |
+      Implement the following plan. Follow it step by step:
+
+      {{artifacts.planOutput}}
+    maxTurns: 30
+    maxBudgetUsd: 5.00
+    artifact: implementOutput
+
+  - name: lint
+    dependsOn: [implement]
+    prompt: |
+      Run the linter and fix ONLY errors introduced by recent changes.
+      Ignore pre-existing warnings. Focus on new/modified files only.
+      If there are too many pre-existing issues, just ensure the new code is clean.
+    maxTurns: 20
+    maxBudgetUsd: 2.00
+    retry:
+      maxAttempts: 2
+      backoffMs: 2000
+
+  - name: test
+    dependsOn: [implement]
+    prompt: |
+      Write and run tests for the recent changes. Here's what was implemented:
+
+      {{artifacts.implementOutput}}
+    maxTurns: 20
+    maxBudgetUsd: 3.00
+    artifact: testOutput
+
+  - name: review
+    dependsOn: [lint, test]
+    prompt: |
+      Review the implementation for correctness, security, and code quality.
+
+      Original plan:
+      {{artifacts.planOutput}}
+
+      Test results:
+      {{artifacts.testOutput}}
+
+      Provide a summary of findings. If there are critical issues, list them clearly.
+    permissionMode: "plan"
+    model: "claude-opus-4-6"
+    tools: ["Read", "Glob", "Grep"]
+    maxBudgetUsd: 3.00
+    artifact: reviewOutput
